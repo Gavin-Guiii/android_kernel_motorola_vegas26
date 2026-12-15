@@ -16,12 +16,12 @@
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
 #if IS_ENABLED(CONFIG_TCPC_AW35615)
-#include "../../../../../motorola/kernel/modules/drivers/usb/typec/aw35615/aw35615_global.h"
-#include "../../../../../motorola/kernel/modules/drivers/usb/typec/aw35615/platform_helpers.h"
+#include "aw35615/aw35615_global.h"
+#include "aw35615/platform_helpers.h"
 #endif /* CONFIG_TCPC_AW35615 */
 
 #if IS_ENABLED(CONFIG_TCPC_AW35615FCR)
-#include "../../../../../motorola/kernel/modules/drivers/usb/typec/aw35615fcr/platform_helpers.h"
+#include "aw35615fcr/platform_helpers.h"
 
 static struct aw_tcpm_ops_ptr *aw_tcpm_ops = NULL;
 void tcpm_set_aw_ops(struct aw_tcpm_ops_ptr *pps_ops)

@@ -3,6 +3,10 @@ subdir-ccflags-y += -I$(srctree)/drivers/power/supply/
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/rt-regmap/
 subdir-ccflags-y += -I$(srctree)/drivers/mfd/
 
+# tcpm.c uses the Awinic AW35615 type-C driver headers, which live in the
+# out-of-tree Motorola modules (kernel/motorola/vegas26-modules on Lineage)
+ccflags-y += -I$(srctree)/../vegas26-modules/motorola/drivers/usb/typec
+
 obj-$(CONFIG_TCPC_MT6360)		+= tcpc_mt6360.o
 obj-$(CONFIG_TCPC_MT6362)		+= tcpc_mt6362.o
 obj-$(CONFIG_TCPC_MT6370)		+= tcpc_mt6370.o
