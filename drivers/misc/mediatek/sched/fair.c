@@ -1264,7 +1264,6 @@ inline bool is_task_latency_sensitive(struct task_struct *p)
 void mtk_can_migrate_task(void *data, struct task_struct *p,
 						  int dst_cpu, int *can_migrate)
 {
-	struct cpumask eff_mask;
 	int src_cpu = task_cpu(p), num_vip_src, num_vip_dst;
 
 	if (cpu_paused(dst_cpu)) {
@@ -1293,7 +1292,7 @@ void mtk_can_migrate_task(void *data, struct task_struct *p,
 		return;
 	}
 
-	if (is_task_latency_sensitive(p) && !(cpumask_test_cpu(dst_cpu, &eff_mask)))
+	if (is_task_latency_sensitive(p))
 		*can_migrate = 0;
 }
 
