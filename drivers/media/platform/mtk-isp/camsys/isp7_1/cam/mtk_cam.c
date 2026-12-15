@@ -4526,33 +4526,27 @@ struct mtk_raw_device *get_master_raw_dev(struct mtk_cam_device *cam,
 struct mtk_raw_device *get_slave_raw_dev(struct mtk_cam_device *cam,
 					 struct mtk_raw_pipeline *pipe)
 {
-	struct device *dev_slave;
 	unsigned int i;
 
 	for (i = 0; i < cam->num_raw_drivers - 1; i++) {
-		if (pipe->enabled_raw & (1 << i)) {
-			dev_slave = cam->raw.devs[i + 1];
-			break;
-		}
+		if (pipe->enabled_raw & (1 << i))
+			return dev_get_drvdata(cam->raw.devs[i + 1]);
 	}
 
-	return dev_get_drvdata(dev_slave);
+	return NULL;
 }
 
 struct mtk_raw_device *get_slave2_raw_dev(struct mtk_cam_device *cam,
 					  struct mtk_raw_pipeline *pipe)
 {
-	struct device *dev_slave;
 	unsigned int i;
 
 	for (i = 0; i < cam->num_raw_drivers; i++) {
-		if (pipe->enabled_raw & (1 << i)) {
-			dev_slave = cam->raw.devs[i + 2];
-			break;
-		}
+		if (pipe->enabled_raw & (1 << i))
+			return dev_get_drvdata(cam->raw.devs[i + 2]);
 	}
 
-	return dev_get_drvdata(dev_slave);
+	return NULL;
 }
 
 struct mtk_yuv_device *get_yuv_dev(struct mtk_raw_device *raw_dev)
