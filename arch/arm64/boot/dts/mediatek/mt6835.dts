@@ -3982,6 +3982,13 @@
 			ccorr_bit = <13>;
 			ccorr_num_per_pipe = <1>;
 			ccorr_linear_per_pipe = <0x01>;
+			/*
+			 * Let the one CCORR take the AOSP color matrix (Night Light,
+			 * color correction) too, multiplied with the PQ matrix.
+			 * Without it the kernel rejects non-identity matrices and
+			 * SurfaceFlinger composes the whole screen on the GPU.
+			 */
+			ccorr_prim_force_linear = <1>;
 		};
 
 
