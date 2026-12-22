@@ -3848,6 +3848,13 @@ static int pe50_is_algo_ready(struct chg_alg_device *alg)
 
 	if (!pe50_is_ta_rdy(info)) {
 		ret = pe50_hal_is_pd_adapter_ready(alg);
+		/*
+		 * The TA has PPS but failed the authentication, e.g. it offers
+		 * less than 3 A. Let the PD algorithm charge at 9 V instead of
+		 * waiting for PE5.0 forever at 5 V.
+		 */
+		if (ret == ALG_READY)
+			ret = ALG_TA_NOT_SUPPORT;
 		goto out;
 	}
 	ret = ALG_READY;
