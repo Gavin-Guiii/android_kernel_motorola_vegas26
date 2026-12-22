@@ -2134,11 +2134,15 @@ int tcpm_set_apdo_charging_policy(struct tcpc_device *tcpc,
 #if IS_ENABLED(CONFIG_TCPC_AW35615)
 	ret = aw_request_apdo(tcpc, (uint16_t)mv, (uint16_t)ma);
 	if (ret >= 0) {
-		pd_port->dpm_charging_policy = policy;
-		if (ret == 0)
+		/*
+		 * Only switch to PPS if the TA took the request. Otherwise
+		 * later fixed PDO requests are sent as PPS ones and rejected.
+		 */
+		if (ret == 0) {
+			pd_port->dpm_charging_policy = policy;
 			return TCPM_SUCCESS;
-		else
-			return TCPM_ERROR_UNKNOWN;
+		}
+		return TCPM_ERROR_UNKNOWN;
 	}
 #elif IS_ENABLED(CONFIG_TCPC_AW35615FCR)
 	if (aw_tcpm_ops != NULL) {
