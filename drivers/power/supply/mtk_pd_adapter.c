@@ -634,13 +634,8 @@ static int __maybe_unused pd_authentication(struct adapter_device *dev,
 			if (data->pdp > 0 && !data->pwr_lmt)
 				data->pwr_lmt = true;
 		}
-		/*
-		 * Check whether TA supports getting pps status. Don't ask for
-		 * more current than the APDO offers: the AW35615 TCPC rejects
-		 * the request then, and TAs with a 2.75 A APDO never start PPS.
-		 */
-		ret = pd_set_cap(dev, MTK_PD_APDO_START, 5000,
-				 min_t(int, 3000, selected_apdo_cap.ma));
+		/* Check whether TA supports getting pps status */
+		ret = pd_set_cap(dev, MTK_PD_APDO_START, 5000, 3000);
 		if (ret != (int)MTK_ADAPTER_OK)
 			goto out;
 		ret = pd_get_output(dev, &vta_meas, &ita_meas);
