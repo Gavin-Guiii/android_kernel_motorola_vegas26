@@ -299,12 +299,12 @@ RETRY:
 		||(!PTR_ERR_OR_ZERO(ntc_info->chan_conn_ntc))) {
 		v_in = (val * ntc_info->default_range_v) / 4096;
 		pullup_v = ntc_info->default_pullup_v;
-		dev_err(ntc_info->dev, "%s, get pullupv :%d\n",
+		dev_dbg(ntc_info->dev, "%s, get pullupv :%d\n",
                         __func__, pullup_v);
 	} else {
 		v_in = ntc_info->adc_data->adc2volt(get_adc_data(val, tia_param->valid_bit - 1));
 		pullup_v = adc_data->pullup_v[r_type];
-		dev_err(ntc_info->dev, "%s, get default pullupv :%d\n",
+		dev_dbg(ntc_info->dev, "%s, get default pullupv :%d\n",
                         __func__, pullup_v);
 	}
 	r_ntc = calculate_r_ntc(v_in, adc_data->pullup_r[r_type],
