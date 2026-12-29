@@ -274,6 +274,24 @@ static const int g_gpu_signed_idx[] = {
 	GPU_SIGNED_OPP_2,
 };
 
+/*
+ * Overclock presets, chosen by the user. Volt is added to the Volt that this
+ * chip needs for its official maximum Freq (AVS), so it depends on the chip.
+ */
+#define GPUFREQ_OC_BASE_FREQ			(1072000)	/* KHz */
+struct gpufreq_oc_preset {
+	unsigned int freq;		/* KHz */
+	unsigned int volt_offset;	/* mV x 100 */
+};
+
+static const struct gpufreq_oc_preset g_gpu_oc_presets[] = {
+	{ 1100000,  3750 },
+	{ 1150000,  6875 },
+	{ 1200000, 10000 },
+	{ 1250000, 12500 },
+	{ 1300000, 12500 },
+};
+
 static struct gpufreq_opp_info g_gpu_default_opp_table[] = {
 	GPUOP(1100000, 90000, 90000, POSDIV_POWER_2, 0, 0), /*  0 sign off */
 	GPUOP(1086000, 89375, 89375, POSDIV_POWER_2, 0, 0), /*  1 */

@@ -22,8 +22,6 @@ static int g_max_working_oppidx;       /* 0 */
 static int g_min_working_oppidx;       /* opp_num - 1 */
 static int g_min_virtual_oppidx;       /* opp_num - 1 + mask_num -1 */
 
-static int g_max_freq_in_mhz;         /* max freq in opp table */
-
 static unsigned int g_ud_mask_bit;     /* user-defined available core mask*/
 static struct mutex g_ud_DCS_lock;
 
@@ -48,7 +46,6 @@ GED_ERROR ged_gpufreq_init(void)
 	g_working_oppnum = gpufreq_get_opp_num(TARGET_DEFAULT);
 	g_min_working_oppidx = g_working_oppnum - 1;
 	g_max_working_oppidx = 0;
-	g_max_freq_in_mhz = gpufreq_get_freq_by_idx(TARGET_DEFAULT, 0) / 1000;
 
 	opp_table  = gpufreq_get_working_table(TARGET_DEFAULT);
 	g_working_table = kcalloc(g_working_oppnum,
@@ -193,7 +190,8 @@ int ged_get_cur_oppidx(void)
 
 int ged_get_max_freq_in_opp(void)
 {
-	return g_max_freq_in_mhz;
+	/* not the copy from init, overclocking changes it */
+	return gpufreq_get_freq_by_idx(TARGET_DEFAULT, 0) / 1000;
 }
 
 int ged_get_max_oppidx(void)
@@ -241,6 +239,10 @@ unsigned int ged_get_opp_num_real(void)
 
 unsigned int ged_get_freq_by_idx(int oppidx)
 {
+	/* the tables are copies from init, but overclocking changes OPP 0 */
+	if (oppidx == 0)
+		return gpufreq_get_freq_by_idx(TARGET_DEFAULT, 0);
+
 	if (is_dcs_enable() && g_virtual_table)
 		return g_virtual_table[oppidx].freq;
 
@@ -258,7 +260,8 @@ unsigned int ged_get_power_by_idx(int oppidx)
 	if (oppidx < 0 || oppidx >= g_working_oppnum)
 		return 0;
 
-	if (g_working_table == NULL)
+	/* see ged_get_freq_by_idx() */
+	if (g_working_table == NULL || oppidx == 0)
 		return gpufreq_get_power_by_idx(TARGET_DEFAULT, oppidx);
 
 	if (unlikely(oppidx > g_min_working_oppidx))

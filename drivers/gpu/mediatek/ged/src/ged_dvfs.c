@@ -438,7 +438,7 @@ unsigned long ged_query_info(GED_INFO eType)
 		return ged_get_max_oppidx();
 #endif
 	case GED_MAX_FREQ_IDX_FREQ:
-		return g_maxfreq;
+		return ged_get_freq_by_idx(g_maxfreq_idx);
 	case GED_MIN_FREQ_IDX:
 #if defined(CONFIG_MTK_GPUFREQ_V2)
 		return ged_get_max_oppidx();
@@ -1504,6 +1504,9 @@ static bool ged_dvfs_policy(
 			gx_tb_dvfs_margin_cur = gx_tb_dvfs_margin;
 			_init_loading_ud_table();
 		}
+		/* the highest freq changes with overclocking */
+		if (loading_ud_table[0].freq != ged_get_freq_by_idx(0))
+			_init_loading_ud_table();
 
 		int ultra_high = 95;
 		int high = loading_ud_table[ui32GPUFreq].up;

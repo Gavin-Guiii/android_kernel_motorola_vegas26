@@ -197,6 +197,8 @@ static unsigned int g_aging_load;
 static unsigned int g_aging_margin;
 static unsigned int g_avs_enable;
 static unsigned int g_avs_margin;
+static struct gpufreq_opp_info g_oc_official_opp;
+static unsigned int g_oc_freq;
 static int g_temperature;
 static int g_temper_comp_nf_vgpu;
 static unsigned int g_ptp_version;
@@ -206,6 +208,7 @@ static unsigned int g_gpufreq_ready;
 static enum gpufreq_dvfs_state g_dvfs_state;
 static struct gpufreq_shared_status *g_shared_status;
 static DEFINE_MUTEX(gpufreq_lock);
+static DEFINE_MUTEX(gpufreq_oc_lock);
 
 static struct gpufreq_platform_fp platform_ap_fp = {
 	.power_ctrl_enable = __gpufreq_power_ctrl_enable,
@@ -1401,6 +1404,9 @@ static void __gpufreq_apply_restore_margin(unsigned int mode)
 	}
 
 	for (i = 0; i < working_opp_num; i++) {
+		/* the overclocked OPP isn't in the signed table */
+		if (i == 0 && g_oc_freq)
+			continue;
 		working_table[i].volt = signed_table[segment_upbound + i].volt;
 		working_table[i].vsram = signed_table[segment_upbound + i].vsram;
 
@@ -4200,6 +4206,10 @@ register_fp:
 		goto done;
 	}
 
+	/* to restore it when overclocking is turned off */
+	if (!g_gpueb_support)
+		g_oc_official_opp = g_gpu.working_table[0];
+
 	g_gpufreq_ready = true;
 	GPUFREQ_LOGI("gpufreq platform driver probe done");
 
@@ -4226,6 +4236,155 @@ static int __gpufreq_pdrv_remove(struct platform_device *pdev)
 
 	return GPUFREQ_SUCCESS;
 }
+
+/*
+ * Overclocking replaces the Freq and Volt of the highest working OPP and
+ * nothing else. OPP indices stay the same, so DVFS and all limiters (thermal,
+ * battery) work as usual. It is off until oc_freq is written.
+ */
+
+/* get the Volt of a preset on this chip, 0 if the chip can't use it */
+static unsigned int __gpufreq_oc_get_volt(const struct gpufreq_oc_preset *preset)
+{
+	unsigned int volt = 0;
+
+	if (!g_gpufreq_ready || g_gpueb_support)
+		return 0;
+
+	/* the offsets are relative to the Volt of this Freq or a higher one */
+	if (g_oc_official_opp.freq < GPUFREQ_OC_BASE_FREQ ||
+		preset->freq <= g_oc_official_opp.freq)
+		return 0;
+
+	volt = g_oc_official_opp.volt + preset->volt_offset;
+
+	return (volt <= GPU_MAX_SIGNOFF_VOLT) ? volt : 0;
+}
+
+/* oc_freq: maximum Freq in MHz, 0 for the official one */
+static int __gpufreq_oc_freq_set(const char *val, const struct kernel_param *kp)
+{
+	struct gpufreq_opp_info opp = {};
+	unsigned int freq = 0, volt = 0;
+	int ret = GPUFREQ_SUCCESS, i = 0;
+
+	ret = kstrtouint(val, 10, &freq);
+	if (ret)
+		return ret;
+
+	if (!g_gpufreq_ready || g_gpueb_support)
+		return -ENODEV;
+
+	mutex_lock(&gpufreq_oc_lock);
+
+	opp = g_oc_official_opp;
+	if (freq) {
+		for (i = 0; i < ARRAY_SIZE(g_gpu_oc_presets); i++) {
+			if (g_gpu_oc_presets[i].freq / 1000 == freq) {
+				volt = __gpufreq_oc_get_volt(&g_gpu_oc_presets[i]);
+				break;
+			}
+		}
+		if (!volt) {
+			ret = -EINVAL;
+			goto done_unlock;
+		}
+		opp.freq = freq * 1000;
+		opp.volt = volt;
+		opp.vsram = __gpufreq_get_vsram_by_vgpu(volt);
+		opp.margin = 0;
+	}
+
+	if (freq == g_oc_freq)
+		goto done_unlock;
+
+	/* the GPU has to be on to change the Freq it runs at */
+	ret = __gpufreq_power_control(POWER_ON);
+	if (unlikely(ret < 0)) {
+		GPUFREQ_LOGE("fail to control power state: %d (%d)", POWER_ON, ret);
+		ret = -EIO;
+		goto done_unlock;
+	}
+
+	mutex_lock(&gpufreq_lock);
+	g_oc_freq = freq;
+	g_gpu.working_table[0] = opp;
+	__gpufreq_measure_power();
+	__gpufreq_update_shared_status_opp_table();
+	mutex_unlock(&gpufreq_lock);
+
+	/* apply it now if the GPU is at the highest OPP, within the limits */
+	ret = gpuppm_limited_commit(TARGET_GPU, g_gpu.cur_oppidx);
+	if (unlikely(ret)) {
+		GPUFREQ_LOGE("fail to commit after OC change (%d)", ret);
+		ret = -EIO;
+	}
+
+	__gpufreq_power_control(POWER_OFF);
+
+	GPUFREQ_LOGI("max OPP: freq %d, volt %d (OC %s)",
+		opp.freq, opp.volt, freq ? "on" : "off");
+
+done_unlock:
+	mutex_unlock(&gpufreq_oc_lock);
+
+	return ret;
+}
+
+static int __gpufreq_oc_freq_get(char *buffer, const struct kernel_param *kp)
+{
+	return sysfs_emit(buffer, "%u\n", g_oc_freq);
+}
+
+static const struct kernel_param_ops g_oc_freq_ops = {
+	.set = __gpufreq_oc_freq_set,
+	.get = __gpufreq_oc_freq_get,
+};
+module_param_cb(oc_freq, &g_oc_freq_ops, NULL, 0644);
+MODULE_PARM_DESC(oc_freq, "Overclocked maximum GPU freq in MHz, 0: official");
+
+/* oc_available: values of oc_freq that this chip can use */
+static int __gpufreq_oc_available_get(char *buffer, const struct kernel_param *kp)
+{
+	int i = 0, len = 0;
+
+	for (i = 0; i < ARRAY_SIZE(g_gpu_oc_presets); i++) {
+		if (__gpufreq_oc_get_volt(&g_gpu_oc_presets[i]))
+			len += sysfs_emit_at(buffer, len, "%s%u", len ? " " : "",
+				g_gpu_oc_presets[i].freq / 1000);
+	}
+	len += sysfs_emit_at(buffer, len, "\n");
+
+	return len;
+}
+
+static const struct kernel_param_ops g_oc_available_ops = {
+	.get = __gpufreq_oc_available_get,
+};
+module_param_cb(oc_available, &g_oc_available_ops, NULL, 0444);
+MODULE_PARM_DESC(oc_available, "Values of oc_freq that this chip can use");
+
+/* oc_max_opp: Freq and Volt of the highest OPP in use now, overclocked or not */
+static int __gpufreq_oc_max_opp_get(char *buffer, const struct kernel_param *kp)
+{
+	unsigned int freq = 0, volt = 0;
+
+	if (!g_gpufreq_ready || g_gpueb_support)
+		return -ENODEV;
+
+	mutex_lock(&gpufreq_lock);
+	freq = g_gpu.working_table[0].freq;
+	volt = g_gpu.working_table[0].volt;
+	mutex_unlock(&gpufreq_lock);
+
+	return sysfs_emit(buffer, "%u %u\n", freq, volt);
+}
+
+static const struct kernel_param_ops g_oc_max_opp_ops = {
+	.get = __gpufreq_oc_max_opp_get,
+};
+module_param_cb(oc_max_opp, &g_oc_max_opp_ops, NULL, 0444);
+MODULE_PARM_DESC(oc_max_opp, "Highest OPP: freq (KHz) and volt (mV x 100)");
 
 /* API: register gpufreq platform driver */
 static int __init __gpufreq_init(void)
