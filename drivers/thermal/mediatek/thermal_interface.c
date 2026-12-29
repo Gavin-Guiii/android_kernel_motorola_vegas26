@@ -830,11 +830,12 @@ static ssize_t is_gpu_limit_show(struct kobject *kobj,
 {
 	int len = 0;
 #if IS_ENABLED(CONFIG_MTK_GPUFREQ_V2)
-	int limit_freq, max_freq;
+	int limit_freq;
 
+	/* compare OPPs: the highest freq is above the thermal one when overclocked */
 	limit_freq = therm_intf_read_csram(GPU_TEMP_OFFSET + 4);
-	max_freq = gpufreq_get_freq_by_idx(TARGET_DEFAULT, 0);
-	len += snprintf(buf + len, PAGE_SIZE - len, "%d\n", (limit_freq < max_freq) ? 1 : 0);
+	len += snprintf(buf + len, PAGE_SIZE - len, "%d\n",
+		(gpufreq_get_oppidx_by_freq(TARGET_DEFAULT, limit_freq) > 0) ? 1 : 0);
 #else
 	len += snprintf(buf + len, PAGE_SIZE - len, "%d\n", 0);
 #endif
