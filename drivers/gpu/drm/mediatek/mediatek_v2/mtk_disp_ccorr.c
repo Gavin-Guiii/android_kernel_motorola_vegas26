@@ -42,7 +42,7 @@
 #define DISP_REG_CCORR_COLOR_OFFSET_0	(0x100)
 #define DISP_REG_CCORR_COLOR_OFFSET_1	(0x104)
 #define DISP_REG_CCORR_COLOR_OFFSET_2	(0x108)
-#define CCORR_COLOR_OFFSET_MASK	(0x3FFFFFF)
+#define CCORR_COLOR_OFFSET_MASK	(0x3FFFFFFF)
 
 #define DISP_REG_CCORR_SHADOW (0x0A0)
 #define CCORR_READ_WORKING		BIT(0)
@@ -152,6 +152,8 @@ static int g_rgb_matrix[DISP_CCORR_TOTAL][3][3] = {
 		{0, 0, 1024}
 	} };
 static struct DRM_DISP_CCORR_COEF_T g_multiply_matrix_coef;
+/* Offset of g_ccorr_color_matrix, when PQ and AOSP share the only CCORR */
+static int g_ccorr_color_offset[DISP_CCORR_TOTAL][3];
 static int g_disp_ccorr_without_gamma;
 static int g_disp_ccorr_temp_linear;
 
@@ -339,6 +341,37 @@ static unsigned int conv_to_pipe0_index(unsigned int id)
 	return index;
 }
 
+/* PQ and AOSP share the only CCORR: their matrices are multiplied */
+static bool disp_ccorr_is_shared(void)
+{
+	return disp_ccorr_number == 1 &&
+		((g_prim_ccorr_force_linear && (disp_ccorr_linear & 0x01)) ||
+		(g_prim_ccorr_pq_nonlinear && disp_ccorr_linear == 0));
+}
+
+/*
+ * PQ works on the output of the AOSP matrix, so
+ * offset = PQ matrix * AOSP offset + PQ offset
+ */
+static void disp_ccorr_add_color_offset(unsigned int pq_coef[3][3],
+	const int color_offset[3], unsigned int offset[3])
+{
+	int i, j, coef;
+	s64 sum;
+
+	for (i = 0; i < 3; i++) {
+		sum = 0;
+		for (j = 0; j < 3; j++) {
+			coef = pq_coef[i][j];
+			if (coef > ccorr_max_positive)
+				coef -= ccorr_offset_base << 2;
+			sum += (s64)coef * color_offset[j];
+		}
+		offset[i] += (int)div_s64(sum * (2 << ccorr_offset_mask),
+			ccorr_offset_base);
+	}
+}
+
 static int disp_ccorr_write_coef_reg(struct mtk_ddp_comp *comp,
 	struct cmdq_pkt *handle, int lock)
 {
@@ -389,6 +422,9 @@ static int disp_ccorr_write_coef_reg(struct mtk_ddp_comp *comp,
 		ccorr->offset[0] = g_disp_ccorr_coef[id]->offset[0];
 		ccorr->offset[1] = g_disp_ccorr_coef[id]->offset[1];
 		ccorr->offset[2] = g_disp_ccorr_coef[id]->offset[2];
+		if (disp_ccorr_is_shared())
+			disp_ccorr_add_color_offset(g_disp_ccorr_coef[id]->coef,
+				g_ccorr_color_offset[id], ccorr->offset);
 	//}
 
 	// For 6885 need to left shift one bit
@@ -821,11 +857,14 @@ int disp_ccorr_set_color_matrix(struct mtk_ddp_comp *comp, struct cmdq_pkt *hand
 		return ret;
 
 	if (g_disp_ccorr_coef[id] == NULL) {
-		ccorr = kmalloc(sizeof(struct DRM_DISP_CCORR_COEF_T), GFP_KERNEL);
+		ccorr = kzalloc(sizeof(struct DRM_DISP_CCORR_COEF_T), GFP_KERNEL);
 		if (ccorr == NULL) {
 			DDPPR_ERR("%s: no memory\n", __func__);
 			return -EFAULT;
 		}
+		/* No matrix from PQ yet: identity */
+		for (i = 0; i < 3; i++)
+			ccorr->coef[i][i] = ccorr_offset_base;
 		g_disp_ccorr_coef[id] = ccorr;
 	}
 
@@ -910,9 +949,15 @@ int disp_ccorr_set_color_matrix(struct mtk_ddp_comp *comp, struct cmdq_pkt *hand
 		need_offset = false;
 */
 
-	g_disp_ccorr_coef[id]->offset[0] = (matrix[12] << 1) << ccorr_offset_mask;
-	g_disp_ccorr_coef[id]->offset[1] = (matrix[13] << 1) << ccorr_offset_mask;
-	g_disp_ccorr_coef[id]->offset[2] = (matrix[14] << 1) << ccorr_offset_mask;
+	if (disp_ccorr_is_shared()) {
+		/* g_disp_ccorr_coef has the offset of PQ */
+		for (i = 0; i < 3; i++)
+			g_ccorr_color_offset[id][i] = matrix[12 + i];
+	} else {
+		g_disp_ccorr_coef[id]->offset[0] = (matrix[12] << 1) << ccorr_offset_mask;
+		g_disp_ccorr_coef[id]->offset[1] = (matrix[13] << 1) << ccorr_offset_mask;
+		g_disp_ccorr_coef[id]->offset[2] = (matrix[14] << 1) << ccorr_offset_mask;
+	}
 
 	//if only ccorr0 hw exist and aosp forece linear or
 	//pq force nonlinear,id should be 0, g_disp_ccorr_coef
@@ -998,6 +1043,30 @@ int disp_ccorr_set_RGB_Gain(struct mtk_ddp_comp *comp,
 	return ret;
 }
 
+/*
+ * The only CCORR is shared by the PQ matrix and the AOSP one, and so is its
+ * gamma setting. Keep the one the AOSP matrix was made for while that matrix
+ * does something, or its effect (e.g. Night Light) gets much weaker.
+ */
+static int disp_ccorr_prim_gamma(void)
+{
+	int gamma = CCORR_INVERSE_GAMMA;
+	int i, j;
+
+	if (!g_prim_ccorr_force_linear || disp_ccorr_number != 1)
+		return gamma;
+
+	mutex_lock(&g_ccorr_global_lock);
+	for (i = 0; i < 3; i++)
+		for (j = 0; j < 3; j++)
+			if (g_ccorr_color_matrix[0][i][j] !=
+				(i == j ? ccorr_offset_base : 0))
+				gamma = g_disp_ccorr_temp_linear;
+	mutex_unlock(&g_ccorr_global_lock);
+
+	return gamma;
+}
+
 int mtk_drm_ioctl_set_ccorr(struct drm_device *dev, void *data,
 		struct drm_file *file_priv)
 {
@@ -1013,7 +1082,7 @@ int mtk_drm_ioctl_set_ccorr(struct drm_device *dev, void *data,
 			comp = private->ddp_comp[DDP_COMPONENT_CCORR1];
 			g_disp_ccorr_without_gamma = CCORR_INVERSE_GAMMA;
 		} else if (disp_ccorr_linear & 0x01) {
-			g_disp_ccorr_without_gamma = CCORR_INVERSE_GAMMA;
+			g_disp_ccorr_without_gamma = disp_ccorr_prim_gamma();
 		} else {
 			g_disp_ccorr_without_gamma = CCORR_BYASS_GAMMA;
 			g_prim_ccorr_pq_nonlinear = true;
@@ -1341,7 +1410,7 @@ static void mtk_ccorr_start(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
 	DDPINFO("%s\n", __func__);
 
 	disp_aosp_ccorr = false;
-	g_disp_ccorr_without_gamma = CCORR_INVERSE_GAMMA;
+	g_disp_ccorr_without_gamma = disp_ccorr_prim_gamma();
 
 	if (disp_ccorr_number == 2) {
 		if (comp->id == DDP_COMPONENT_CCORR0) {
